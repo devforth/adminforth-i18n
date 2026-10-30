@@ -1,4 +1,4 @@
-import AdminForth, { Filters, suggestIfTypo, AdminForthDataTypes, RAMLock, filtersTools, AdminForthFilterOperators, interpretResource, ActionCheckSource, AllowedActionsEnum, rejectApiRawFilters } from "adminforth";
+import AdminForth, { Filters, suggestIfTypo, AdminForthDataTypes, RAMLock } from "adminforth";
 import type { IAdminForth, IHttpServer, AdminForthComponentDeclaration, AdminForthResourceColumn, AdminForthResource, BeforeLoginConfirmationFunction, AdminForthConfigMenuItem, AdminUser } from "adminforth";
 import type { PluginOptions, SupportedLanguage } from './types.js';
 import { I18nBase, getCountryCodeFromLangCode, getPrimaryLanguageCode, requiresSlavicPlurals, SLAVIC_PLURAL_EXAMPLES, SLAVIC_PLURAL_FORMS, SLAVIC_PLURAL_FORMS_HINT, SOURCE_LANGUAGE } from './base.js';
@@ -958,6 +958,8 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       if (column.type !== AdminForthDataTypes.JSON) {
         throw new Error(`Field ${this.options.reviewedCheckboxesFieldName} should be of type JSON in resource ${resourceConfig.resourceId}, but it is ${column.type}`);
       }
+      // the column is usually hidden everywhere, the list cell writes the reviewed marks through update-field
+      column.allowModifyWhenNotShowInEdit = true;
     }
 
 
@@ -1073,7 +1075,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       path: `/plugin/${this.pluginInstanceId}/update-field`,
       agent: { hiddenFromAgents: true },
       request_schema: updateFieldBodySchema,
-      handler: async ({ body, adminUser, headers, response }) => {
+      handler: async ({ body, adminUser, headers, query, cookies, requestUrl, response }) => {
         const data = body as z.infer<typeof updateFieldBodySchema>;
         const { resourceId, recordId, field, value, reviewed } = data;
         if (resourceId !== this.resourceConfig.resourceId) {
@@ -1114,26 +1116,13 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
             updateRecord[this.options.reviewedCheckboxesFieldName] = { ...oldValue };
           }
 
-          const { allowedActions } = await interpretResource(
-            adminUser,
-            resource,
-            { requestBody: body, newRecord: updateRecord, oldRecord, pk: recordId },
-            ActionCheckSource.EditRequest,
-            this.adminforth
-          );
-          const editAllowed = allowedActions[AllowedActionsEnum.edit];
-          if (editAllowed !== true) {
-            result = { error: typeof editAllowed === 'string' ? editAllowed : 'You do not have permission to edit this record' };
-            return;
-          }
-
-          result = await this.adminforth.updateResourceRecord({
-            resource,
-            recordId,
-            updates: updateRecord,
-            oldRecord,
-            adminUser
-          });
+          result = await this.adminforth.resource(resource.resourceId)
+            .asUser(adminUser, {
+              meta: { requestBody: body },
+              oldRecord,
+              extra: { body, query, headers, cookies, requestUrl, response },
+            })
+            .update(recordId, updateRecord);
         });
 
         if (result.error) {
@@ -1142,7 +1131,8 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
         const updatedRecord = await connector.getRecordByPrimaryKey(resource, recordId as string);
 
-        return { record: updatedRecord };
+        // only the fields the list cell shows, they have just passed the column rules of the update
+        return { record: Object.fromEntries(Object.keys(updateRecord).map((key) => [key, updatedRecord[key]])) };
       }
     });
 
@@ -1179,65 +1169,20 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       agent: { hiddenFromAgents: true },
       request_schema: getFilteredIdsBodySchema,
       handler: async ({ body, adminUser, headers, query, cookies, requestUrl, response }) => {
-        const resource = this.resourceConfig;
-        const rawFilterError = rejectApiRawFilters(body.filters);
-        if (rawFilterError) {
-          return rawFilterError;
-        }
-
-        for (const hook of resource.hooks?.list?.beforeDatasourceRequest || []) {
-          const filterTools = filtersTools.get(body);
-          body.filtersTools = filterTools;
-          const resp = await hook({
-            resource,
-            query: body,
-            adminUser,
-            //@ts-ignore
-            filtersTools: filterTools, 
-            extra: {
-              body, query, headers, cookies, requestUrl
-            },
-            adminforth: this.adminforth,
-          });
-          if (!resp || (!resp.ok && !resp.error)) {
-            throw new Error(`Hook must return object with {ok: true} or { error: 'Error' } `);
-          }
-          if (resp.error) {
-            return { error: resp.error };
-          }
-        }
-        const filters = body.filters;
-
-        const normalizedFilters = { operator: AdminForthFilterOperators.AND, subFilters: [] };
-        if (filters) {
-          if (typeof filters !== 'object') {
-            throw new Error(`Filter should be an array or an object`);
-          }
-          if (Array.isArray(filters)) {
-            // if filters are an array, they will be connected with "AND" operator by default
-            normalizedFilters.subFilters = filters;
-          } else if (filters.field) {
-            // assume filter is a SingleFilter
-            normalizedFilters.subFilters = [filters];
-          } else if (filters.subFilters) {
-            // assume filter is a AndOr filter
-            normalizedFilters.operator = filters.operator;
-            normalizedFilters.subFilters = filters.subFilters;
-          } else {
-            // wrong filter
-            throw new Error(`Wrong filter object value: ${JSON.stringify(filters)}`);
-          }
-        }
-
-        const records = await this.adminforth.resource(this.resourceConfig.resourceId).list(normalizedFilters);
-        if (!records) {
-          return { ok: true, recordIds: [] };
-        }
         const primaryKeyColumn = this.resourceConfig.columns.find((col) => col.primaryKey);
-
-        const recordIds = records.map(record => record[primaryKeyColumn.name]);
-
-        return { ok: true, recordIds }
+        let records;
+        try {
+          // only the primary key is read, so response hooks have nothing heavy to post-process
+          records = await this.adminforth.resource(this.resourceConfig.resourceId)
+            .asUser(adminUser, {
+              meta: { requestBody: body },
+              extra: { body, query, headers, cookies, requestUrl, response },
+            })
+            .list(body.filters ?? [], null, null, [], [primaryKeyColumn.name]);
+        } catch (e) {
+          return { ok: false, error: (e as Error).message };
+        }
+        return { ok: true, recordIds: records.map((record) => record[primaryKeyColumn.name]) };
       }
     });
 

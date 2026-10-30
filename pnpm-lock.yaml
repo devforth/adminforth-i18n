@@ -43,8 +43,8 @@ importers:
         specifier: ^22.10.7
         version: 22.19.13
       adminforth:
-        specifier: ^4.7.3
-        version: 4.7.3(@types/node@22.19.13)(express@4.22.1)
+        specifier: ^4.22.0
+        version: 4.22.0(@types/node@22.19.13)(express@4.22.1)
       i18n-iso-countries:
         specifier: ^7.13.0
         version: 7.14.0
@@ -690,8 +690,8 @@ packages:
     resolution: {integrity: sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==}
     engines: {node: '>= 0.6'}
 
-  adminforth@4.7.3:
-    resolution: {integrity: sha512-UxZZ0GwepHJHy2DLY3TNrT6LIdk+37pA1QwxRYYpRVNmaVmZ0LFPQzBS7TzpEn7fKS8b5Fs+c9K3bxno8FoVLQ==}
+  adminforth@4.22.0:
+    resolution: {integrity: sha512-S1EHxT1Jm5PBqtTnuFYU0P8pf8All/a8QhPmL4kW+pGJaeQdun+3ilPb2hZDLVJ8iDdZY46mEk488Ek5TptyKA==}
     engines: {node: ^22.12.0 || ^24.0.0 || ^26.0.0}
     hasBin: true
     peerDependencies:
@@ -1300,11 +1300,6 @@ packages:
 
   handlebars@4.7.10:
     resolution: {integrity: sha512-P5VJMVM7qgBn6vjXMw8WG9uVI+ncf2pi72j4de4yz5ZULLj2RGqLYaKOYGsgyrViQ0tePOVlN1tDCCXXtFqXKg==}
-    engines: {node: '>=0.4.7'}
-    hasBin: true
-
-  handlebars@4.7.8:
-    resolution: {integrity: sha512-vafaFqs8MZkRrSX7sFVUdo3ap/eNiLnb4IakshzvP56X5Nr1iGKAIqdX6tMlm6HcNRIkr6AxO5jFEoJzzpT8aQ==}
     engines: {node: '>=0.4.7'}
     hasBin: true
 
@@ -3632,7 +3627,7 @@ snapshots:
       mime-types: 2.1.35
       negotiator: 0.6.3
 
-  adminforth@4.7.3(@types/node@22.19.13)(express@4.22.1):
+  adminforth@4.22.0(@types/node@22.19.13)(express@4.22.1):
     dependencies:
       '@babel/parser': 7.29.0
       '@faker-js/faker': 9.9.0
@@ -3908,7 +3903,7 @@ snapshots:
     dependencies:
       '@simple-libs/stream-utils': 1.2.0
       conventional-commits-filter: 5.0.0
-      handlebars: 4.7.8
+      handlebars: 4.7.10
       meow: 13.2.0
       semver: 7.7.4
 
@@ -4271,15 +4266,6 @@ snapshots:
   graceful-fs@4.2.11: {}
 
   handlebars@4.7.10:
-    dependencies:
-      minimist: 1.2.8
-      neo-async: 2.6.2
-      source-map: 0.6.1
-      wordwrap: 1.0.0
-    optionalDependencies:
-      uglify-js: 3.19.3
-
-  handlebars@4.7.8:
     dependencies:
       minimist: 1.2.8
       neo-async: 2.6.2
