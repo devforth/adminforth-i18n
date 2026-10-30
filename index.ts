@@ -1,4 +1,4 @@
-import AdminForth, { Filters, suggestIfTypo, AdminForthDataTypes, RAMLock } from "adminforth";
+import AdminForth, { Filters, suggestIfTypo, AdminForthDataTypes, RAMLock, interpretResource, ActionCheckSource } from "adminforth";
 import type { IAdminForth, IHttpServer, AdminForthComponentDeclaration, AdminForthResourceColumn, AdminForthResource, BeforeLoginConfirmationFunction, AdminForthConfigMenuItem, AdminUser } from "adminforth";
 import type { PluginOptions, SupportedLanguage } from './types.js';
 import { I18nBase, getCountryCodeFromLangCode, getPrimaryLanguageCode, requiresSlavicPlurals, SLAVIC_PLURAL_EXAMPLES, SLAVIC_PLURAL_FORMS, SLAVIC_PLURAL_FORMS_HINT, SOURCE_LANGUAGE } from './base.js';
@@ -748,7 +748,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       >
     > = {};
 
-    const translations = await this.adminforth.resource(this.resourceConfig.resourceId).list(Filters.IN(this.primaryKeyFieldName, selectedIds));
+    // only the records the user can list are translated, row scope of the resource included
+    const translations = await this.adminforth.resource(this.resourceConfig.resourceId)
+      .asUser(adminUser)
+      .list(Filters.IN(this.primaryKeyFieldName, selectedIds));
     const languagesToProcess = selectedLanguages || this.options.supportedLanguages;
     for (const lang of languagesToProcess) {
       if (lang === SOURCE_LANGUAGE) {
@@ -1150,11 +1153,25 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
           return { ok: false, error: 'No records selected' };
         }
 
-        const jobId = await this.bulkTranslate({
-          selectedIds: selectedIds as string[],
-          selectedLanguages: selectedLanguages as SupportedLanguage[] | undefined,
-          adminUser,
-        });
+        // the translations are saved later by a background job, so editing is checked here,
+        // the same way the core checks a bulk action before running it
+        const { allowedActions } = await interpretResource(
+          adminUser, this.resourceConfig, { requestBody: body }, ActionCheckSource.BulkActionRequest, this.adminforth,
+        );
+        if (allowedActions.edit !== true) {
+          return { ok: false, error: typeof allowedActions.edit === 'string' ? allowedActions.edit : 'Action is not allowed' };
+        }
+
+        let jobId: string;
+        try {
+          jobId = await this.bulkTranslate({
+            selectedIds: selectedIds as string[],
+            selectedLanguages: selectedLanguages as SupportedLanguage[] | undefined,
+            adminUser,
+          });
+        } catch (e) {
+          return { ok: false, error: (e as Error).message };
+        }
 
         return { 
           ok: true, 
