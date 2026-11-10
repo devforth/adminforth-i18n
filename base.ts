@@ -28,7 +28,7 @@ export const SLAVIC_PLURAL_EXAMPLES = {
   ru: 'яблок | яблоко | яблока | яблок',
 };
 
-const countryISO31661ByLangISO6391 = {
+const countryISO31661ByLangISO6391: Record<string, string> = {
   en: 'us', // English → United States
   zh: 'cn', // Chinese → China
   hi: 'in', // Hindi → India
@@ -203,7 +203,7 @@ export function isValidSupportedLanguageTag(langCode: SupportedLanguage): boolea
         }
       }
     );
-    const isValid = schema.language.length === 2;
+    const isValid = schema.language?.length === 2;
     return isValid;
   } catch (e) {
     return false;
@@ -219,7 +219,6 @@ export function isValidSupportedLanguageTag(langCode: SupportedLanguage): boolea
 export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> extends AdminForthPlugin {
   options: O;
   primaryLanguage: SupportedLanguage;
-  adminforth: IAdminForth;
 
   constructor(options: O) {
     super(options, import.meta.url);
@@ -342,7 +341,7 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
   }
 
     // taken from here https://vue-i18n.intlify.dev/guide/essentials/pluralization.html#custom-pluralization
-  slavicPluralRule(choice, choicesLength) {
+  slavicPluralRule(choice: number, choicesLength: number) {
     if (choice === 0) {
       return 0
     }

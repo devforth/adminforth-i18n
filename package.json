@@ -42,6 +42,7 @@
     "adminforth": "^4.22.0"
   },
   "devDependencies": {
+    "@types/fs-extra": "^11.0.4",
     "@types/node": "^22.10.7",
     "adminforth": "^4.22.0",
     "i18n-iso-countries": "^7.13.0",

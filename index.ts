@@ -4,6 +4,7 @@ import type { PluginOptions, SupportedLanguage } from './types.js';
 import { I18nBase, getCountryCodeFromLangCode, getPrimaryLanguageCode, requiresSlavicPlurals, SLAVIC_PLURAL_EXAMPLES, SLAVIC_PLURAL_FORMS, SLAVIC_PLURAL_FORMS_HINT, SOURCE_LANGUAGE } from './base.js';
 import { z } from "zod";
 import iso6391 from 'iso-639-1';
+import type { LanguageCode } from 'iso-639-1';
 
 const updateFieldBodySchema = z.object({
   resourceId: z.string(),
@@ -61,7 +62,7 @@ class CachingAdapterMemory implements ICachingAdapter {
   }
 }
 
-function ensureTemplateHasAllParams(template, newTemplate) {
+function ensureTemplateHasAllParams(template: string, newTemplate: string) {
   // string ensureTemplateHasAllParams("a {b} c {d}", "я {b} і {d} в") // true
   // string ensureTemplateHasAllParams("a {b} c {d}", "я і {d} в") // false
   // string ensureTemplateHasAllParams("a {b} c {d}", "я {bb} і {d} в") // false
@@ -72,6 +73,13 @@ function ensureTemplateHasAllParams(template, newTemplate) {
   return existingParamsSet.size === newParamsSet.size && [...existingParamsSet].every(p => newParamsSet.has(p));
 }
 
+// string of the translations resource which is sent to LLM for translation
+type StringToTranslate = { id: string, en_string: string, category: string };
+
+type ResourceHooks = NonNullable<AdminForthResource['hooks']>;
+// core fills every hook list of a resource with an array before plugins modify the resource config
+type FilledResourceHooks = { [K in keyof ResourceHooks]-?: Required<NonNullable<ResourceHooks[K]>> };
+
 class AiTranslateError extends Error {
   constructor(message: string) {
     super(message);
@@ -79,20 +87,16 @@ class AiTranslateError extends Error {
   }
 }
 export default class I18nPlugin extends I18nBase<PluginOptions> {
-  emailField: AdminForthResourceColumn;
-  passwordField: AdminForthResourceColumn;
-  authResource: AdminForthResource;
-  emailConfirmedField?: AdminForthResourceColumn;
-  trFieldNames: Partial<Record<SupportedLanguage, string>>;
-  enFieldName: string;
+  trFieldNames: Record<string, string>;
+  enFieldName!: string;
   cache: ICachingAdapter;
-  primaryKeyFieldName: string;
-  menuItemWithBadgeId: string;
+  primaryKeyFieldName!: string;
+  menuItemWithBadgeId?: string;
 
-  externalAppOnly: boolean;
+  externalAppOnly!: boolean;
 
   // sorted by name list of all supported languages, without en e.g. 'al|ro|uk'
-  fullCompleatedFieldValue: string;
+  fullCompleatedFieldValue!: string;
 
   constructor(options: PluginOptions) {
     super(options);
@@ -125,7 +129,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   }
 
   async updateUntranslatedMenuBadge() {
-    if (this.menuItemWithBadgeId) {
+    if (this.menuItemWithBadgeId && this.options.completedFieldName) {
       const resource = this.adminforth.resource(this.resourceConfig.resourceId);
       const count = await resource.count([Filters.NEQ(this.options.completedFieldName, this.fullCompleatedFieldValue)]);
 
@@ -159,11 +163,12 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     this.externalAppOnly = this.options.externalAppOnly === true;
 
     // find primary key field
-    this.primaryKeyFieldName = resourceConfig.columns.find(c => c.primaryKey)?.name;
+    const primaryKeyFieldName = resourceConfig.columns.find(c => c.primaryKey)?.name;
 
-    if (!this.primaryKeyFieldName) {
+    if (!primaryKeyFieldName) {
       throw new Error(`Primary key field not found in resource ${resourceConfig.resourceId}`);
     }
+    this.primaryKeyFieldName = primaryKeyFieldName;
 
     // parse trFieldNames
     for (const lang of this.targetLanguages()) {
@@ -277,8 +282,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     // disable create allowedActions for translations
     resourceConfig.options.allowedActions.create = false;
 
+    const hooks = resourceConfig.hooks as FilledResourceHooks;
+
     // add hook to validate user did not screw up with template params
-    resourceConfig.hooks.edit.beforeSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord?: any }): Promise<{ ok: boolean, error?: string }> => {
+    hooks.edit.beforeSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord?: any }): Promise<{ ok: boolean, error?: string }> => {
       for (const lang of this.targetLanguages()) {
         if (updates[this.trFieldNames[lang]]) {  // if user set '', it will have '' in updates, then it is fine, we shoudl nto check it
           if (!ensureTemplateHasAllParams(oldRecord[this.enFieldName], updates[this.trFieldNames[lang]])) {
@@ -290,7 +297,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     });
 
     // add hook on edit of any translation
-    resourceConfig.hooks.edit.afterSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord?: any }): Promise<{ ok: boolean, error?: string }> => {
+    hooks.edit.afterSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord?: any }): Promise<{ ok: boolean, error?: string }> => {
       if (oldRecord) {
         // find lang which changed
         const langsChanged = this.targetLanguages().filter((lang) => updates[this.trFieldNames[lang]] !== undefined);
@@ -306,7 +313,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     });
 
     // add hook on delete of any translation to reset cache
-    resourceConfig.hooks.delete.afterSave.push(async ({ record }: { record: any }): Promise<{ ok: boolean, error?: string }> => {
+    hooks.delete.afterSave.push(async ({ record }: { record: any }): Promise<{ ok: boolean, error?: string }> => {
       for (const lang of this.options.supportedLanguages) {
         this.clearTranslationCache(record[this.options.categoryFieldName], lang, record[this.enFieldName]);
       }
@@ -314,35 +321,36 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       return { ok: true };
     });
 
-    if (this.options.completedFieldName) {
+    const { completedFieldName } = this.options;
+    if (completedFieldName) {
       // on show and list add a list hook which will add incomplete field to record if translation is missing for at least one language
       const addIncompleteField = (record: any) => {
         // form list of all langs, sorted by alphabet, without en, to get 'al|ro|uk'
         
       
-        record.fully_translated = this.fullCompleatedFieldValue === record[this.options.completedFieldName];
+        record.fully_translated = this.fullCompleatedFieldValue === record[completedFieldName];
       }
-      resourceConfig.hooks.list.afterDatasourceResponse.push(async ({ response }: { response: any[] }): Promise<{  ok: boolean, error?: string }> => {
+      hooks.list.afterDatasourceResponse.push(async ({ response }: { response: any[] }): Promise<{  ok: boolean, error?: string }> => {
         response.forEach(addIncompleteField);
         return { ok: true }
       });
-      resourceConfig.hooks.show.afterDatasourceResponse.push(async ({ response }: { response: any }): Promise<{  ok: boolean, error?: string }> => {
+      hooks.show.afterDatasourceResponse.push(async ({ response }: { response: any }): Promise<{  ok: boolean, error?: string }> => {
         addIncompleteField(response.length && response[0]);
         return { ok: true }
       });
 
       // also add edit hook beforeSave to update completedFieldName
-      resourceConfig.hooks.edit.beforeSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord: any }): Promise<{ ok: boolean, error?: string }> => {
+      hooks.edit.beforeSave.push(async ({ updates, oldRecord }: { updates: any, oldRecord: any }): Promise<{ ok: boolean, error?: string }> => {
         const futureRecord = { ...oldRecord, ...updates };
         
         const futureCompletedFieldValue = await this.computeCompletedFieldValue(futureRecord);
     
-        updates[this.options.completedFieldName] = futureCompletedFieldValue;
+        updates[completedFieldName] = futureCompletedFieldValue;
         return { ok: true };
       });
 
       // add list hook to support filtering by fully_translated virtual field
-      resourceConfig.hooks.list.beforeDatasourceRequest.push(async ({ query }: { query: any }): Promise<{ ok: boolean, error?: string }> => {
+      hooks.list.beforeDatasourceRequest.push(async ({ query }: { query: any }): Promise<{ ok: boolean, error?: string }> => {
         if (!query.filters || query.filters.length === 0) {
           query.filters = [];
         }
@@ -354,13 +362,13 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
           query.filters = query.filters.filter((f: any) => f.field !== 'fully_translated');
           if (fullyTranslatedFilter.value) {
             query.filters.push({
-              field: this.options.completedFieldName,
+              field: completedFieldName,
               value: this.fullCompleatedFieldValue,
               operator: 'eq',
             });
           } else {
             query.filters.push({
-              field: this.options.completedFieldName,
+              field: completedFieldName,
               value: this.fullCompleatedFieldValue,
               operator: 'ne',
             });
@@ -396,27 +404,30 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     }
 
     // if there is menu item with resourceId, add .badge function showing number of untranslated strings
-    const addBadgeCountToMenuItem = (menuItem: AdminForthConfigMenuItem) => {
+    const addBadgeCountToMenuItem = (menuItem: AdminForthConfigMenuItem, completedFieldName: string) => {
       this.menuItemWithBadgeId = menuItem.itemId;
       menuItem.badge = async () => {
-        const resource = adminforth.resource(menuItem.resourceId);
-        const count = await resource.count([Filters.NEQ(this.options.completedFieldName, this.fullCompleatedFieldValue)]);
-        return count ? `${count}` : null;
+        const resource = adminforth.resource(resourceConfig.resourceId);
+        const count = await resource.count([Filters.NEQ(completedFieldName, this.fullCompleatedFieldValue)]);
+        return count ? `${count}` : '';
       };
       menuItem.badgeTooltip = 'Untranslated count';
     }
-    adminforth.config.menu.forEach((menuItem) => {
-      if (menuItem.resourceId === resourceConfig.resourceId && !menuItem.badge) {
-        addBadgeCountToMenuItem(menuItem);
-      }
-      if (menuItem.children) {
-        menuItem.children.forEach((child) => {
-          if (child.resourceId === resourceConfig.resourceId && !child.badge) {
-            addBadgeCountToMenuItem(child);
-          }
-        });
-      }
-    });
+    // the badge counts untranslated strings, which are known only with completedFieldName
+    if (completedFieldName) {
+      adminforth.config.menu.forEach((menuItem) => {
+        if (menuItem.resourceId === resourceConfig.resourceId && !menuItem.badge) {
+          addBadgeCountToMenuItem(menuItem, completedFieldName);
+        }
+        if (menuItem.children) {
+          menuItem.children.forEach((child) => {
+            if (child.resourceId === resourceConfig.resourceId && !child.badge) {
+              addBadgeCountToMenuItem(child, completedFieldName);
+            }
+          });
+        }
+      });
+    }
   }
 
   async generateAndSaveBunch (
@@ -432,7 +443,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   ): Promise<{ ok: boolean, error?: string }>{
 
     // return [];
-    const jsonSchemaProperties = {};
+    const jsonSchemaProperties: Record<string, { type: string, minLength: number }> = {};
     const schemaKeyToEnString = new Map<string, string>();
     const enStringToSchemaKey = new Map<string, string>();
     strings.forEach(s => {
@@ -450,7 +461,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
     const dedupRequired = Array.from(schemaKeyToEnString.keys());
     // call OpenAI
-    const resp = await this.options.completeAdapter.complete({
+    const resp = await this.options.completeAdapter!.complete({
       content: prompt,
       maxTokens: prompt.length * 2,
       outputSchema: {
@@ -464,7 +475,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       },
     });
     
-    process.env.HEAVY_DEBUG && console.log(`🪲🔪LLM resp >> ${prompt.length}, <<${resp.content.length} :\n\n`, JSON.stringify(resp));
+    process.env.HEAVY_DEBUG && console.log(`🪲🔪LLM resp >> ${prompt.length}, <<${resp.content?.length} :\n\n`, JSON.stringify(resp));
     
     if (resp.error) {
       return { ok: false, error: resp.error };
@@ -497,7 +508,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
 
     try {
-      res = JSON.parse(res);
+      res = JSON.parse(res!);
     } catch (e) {
       console.error(`Error in parsing LLM resp json: ${resp}\n Prompt was: ${prompt}\n Resp was: ${JSON.stringify(resp)}`, );
       strings.forEach(s => {
@@ -544,16 +555,16 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     await Promise.all(
       Object.entries(updateStrings).map(
         async ([_, { updates, strId }]: [string, { updates: any, category: string, strId: string }]) => {
-          // get old full record
-          const oldRecord = await this.adminforth.resource(this.resourceConfig.resourceId).get([Filters.EQ(this.primaryKeyFieldName, strId)]);
+          const fields = { ...updates };
+          if (this.options.completedFieldName) {
+            // get old full record
+            const oldRecord = await this.adminforth.resource(this.resourceConfig.resourceId).get([Filters.EQ(this.primaryKeyFieldName, strId)]);
 
-          // because this will translate all languages, we can set completedLangs to all languages
-          const futureCompletedFieldValue = await this.computeCompletedFieldValue({ ...oldRecord, ...updates });
+            // because this will translate all languages, we can set completedLangs to all languages
+            fields[this.options.completedFieldName] = await this.computeCompletedFieldValue({ ...oldRecord, ...updates });
+          }
 
-          await this.adminforth.resource(this.resourceConfig.resourceId).update(strId, {
-            ...updates,
-            [this.options.completedFieldName]: futureCompletedFieldValue,
-          });
+          await this.adminforth.resource(this.resourceConfig.resourceId).update(strId, fields);
         }
       )
     );
@@ -570,7 +581,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
   async getTranslateToLangTasks (
     langIsoCode: SupportedLanguage, 
-    strings: { id: string, en_string: string, category: string }[], 
+    strings: StringToTranslate[], 
     plurals=false,
     translations: any[],
     updateStrings: Record<string, { updates: any, category: string, strId: string, enStr: string, translatedStr: string }> = {},
@@ -589,7 +600,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     // of preventing the translation job from being created.
     const getTokenLength = async (value: string): Promise<number> => {
       try {
-        const tokenLength = await this.options.completeAdapter.measureTokensCount(value);
+        const tokenLength = await this.options.completeAdapter!.measureTokensCount(value);
         if (!Number.isFinite(tokenLength) || tokenLength < 0) {
           throw new Error(`Invalid token count: ${tokenLength}`);
         }
@@ -620,7 +631,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       return;
     }
 
-    const replacedLanguageCodeForTranslations = this.options.translateLangAsBCP47Code && langIsoCode.length === 2 ? this.options.translateLangAsBCP47Code[langIsoCode as any] : null;
+    const replacedLanguageCodeForTranslations = this.options.translateLangAsBCP47Code && langIsoCode.length === 2 ? this.options.translateLangAsBCP47Code[langIsoCode as LanguageCode] : null;
     const langSchema = parse(String(langIsoCode), 
       { 
         normalize: true, 
@@ -637,7 +648,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
       
       ${region ? `Use the regional conventions for ${langCode} (region ${region}), including spelling, punctuation, and formatting.` : ''}
-      ${requestSlavicPlurals ? `You should provide ${SLAVIC_PLURAL_FORMS} slavic forms (in format "${SLAVIC_PLURAL_FORMS_HINT}") e.g. "apple | apples" should become "${SLAVIC_PLURAL_EXAMPLES[primaryLang]}"` : ''}
+      ${requestSlavicPlurals ? `You should provide ${SLAVIC_PLURAL_FORMS} slavic forms (in format "${SLAVIC_PLURAL_FORMS_HINT}") e.g. "apple | apples" should become "${SLAVIC_PLURAL_EXAMPLES[primaryLang as keyof typeof SLAVIC_PLURAL_EXAMPLES]}"` : ''}
       JSON keys are internal identifiers. Keep keys as is and write translations into values. If values have variables (in curly brackets), then translated strings should have them as well (variables itself should not be translated). Here are the strings:
       \`\`\`json
       {
@@ -649,7 +660,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     const failedToTranslate: IFailedTranslation[] = [];
     const basePromptTokenLength = await getTokenLength(basePrompt);
     const allowedTokensAmountForFields = maxInputTokens - basePromptTokenLength;
-    const stringsToTranslate: Record<string, { id: string; en_string: string; category: string }> = Object.fromEntries(strings.map(s => [s.id, s]));
+    const stringsToTranslate: Record<string, StringToTranslate> = Object.fromEntries(strings.map(s => [s.id, s]));
     const generationTasksInitialData = []
     while (Object.keys(stringsToTranslate).length !== 0) {
       const stringBanch = [];
@@ -737,16 +748,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       adminUser: AdminUser,
     }): Promise<string>
     {
-    const needToTranslateByLang : Partial<
-      Record<
-        SupportedLanguage,
-        {
-          id: string;
-          en_string: string;
-          category: string;
-        }[]
-      >
-    > = {};
+    const needToTranslateByLang: Partial<Record<SupportedLanguage, StringToTranslate[]>> = {};
 
     // only the records the user can list are translated, row scope of the resource included
     const translations = await this.adminforth.resource(this.resourceConfig.resourceId)
@@ -781,10 +783,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     }> = {};
 
 
-    let generationTasksInitialData = [];
+    let generationTasksInitialData: any[] = [];
     await Promise.all(
-      Object.entries(needToTranslateByLang).map(
-        async ([lang, strings]: [SupportedLanguage, { id: string, en_string: string, category: string }[]]) => {
+      (Object.entries(needToTranslateByLang) as [SupportedLanguage, StringToTranslate[]][]).map(
+        async ([lang, strings]) => {
           // first translate without plurals
           const stringsWithoutPlurals = strings.filter(s => !s.en_string.includes('|'));
           const noPluralTranslationsTasks = await this.getTranslateToLangTasks(lang, stringsWithoutPlurals, false, translations, updateStrings, needToTranslateByLang, adminUser);
@@ -827,7 +829,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       return;
     }
     // loop over missingKeys[i].path and add them to database if not exists
-    const messagesForFeed = messages.missingKeys.map((mk) => {
+    const messagesForFeed = messages.missingKeys.map((mk: { path: string, file: string }) => {
       return {
         en_string: mk.path,
         source: mk.file,
@@ -875,7 +877,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       // job handler name
       jobHandlerName: 'translation_job_handler',
       //handler function
-      handler: async ({ jobId, setTaskStateField, getTaskStateField }) => {
+      handler: async ({ jobId, setTaskStateField, getTaskStateField }: { jobId: string, setTaskStateField: (state: any) => Promise<void>, getTaskStateField: () => Promise<any> }) => {
         const initialState: {    
           taskName: string,
           prompt?: string,
@@ -900,7 +902,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
             initialState.failedToTranslate,
             initialState.needToTranslateByLang,
             jobId,
-            initialState.promptCost
+            initialState.promptCost!
           );
         }
         afLogger.debug(`Translation task for language ${initialState.lang} completed.`);
@@ -917,9 +919,9 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         this.adminforth.websocket.publish('/translation_progress', {});
         if (bunchResult && !bunchResult.ok) {
           afLogger.error(`Failed to translate bunch for language ${initialState.lang} in plugin ${this.constructor.name}: ${bunchResult.error}`);
-          throw new AiTranslateError(bunchResult.error);
+          throw new AiTranslateError(bunchResult.error!);
         }
-        if (initialState.failedToTranslate.length > 0) {
+        if (initialState.failedToTranslate!.length > 0) {
           afLogger.error(`Failed to translate some strings for language ${initialState.lang} in plugin ${this.constructor.name}:, ${initialState.failedToTranslate}`);
           throw new Error(`Failed to translate some strings for language ${initialState.lang}, check job details for more info`);
         }
@@ -946,7 +948,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         throw new Error(`Field ${this.trFieldNames[lang]} not found for storing translation for language ${lang}
            in resource ${resourceConfig.resourceId}, consider adding it to columns or change trFieldNames option to remap it to existing column`);
       }
-      if (column.required.create || column.required.edit) {
+      if (column.required!.create || column.required!.edit) {
         throw new Error(`Field ${this.trFieldNames[lang]} should be not required in resource ${resourceConfig.resourceId}`);
       }
     }
@@ -1090,7 +1092,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         if (recordId === undefined || recordId === null) {
           return { error: 'No recordId provided' };
         }
-        const resource = this.adminforth.config.resources.find(r => r.resourceId === resourceId);
+        const resource = this.adminforth.config.resources.find(r => r.resourceId === resourceId)!;
         // Create update object with just the single field
         const updateRecord = { [field]: value };
         
@@ -1098,7 +1100,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         const connector = this.adminforth.connectors[resource.dataSource];
 
         let oldRecord;
-        let result;
+        let result!: { error?: string };
         await lock.run(`edit-trans-${recordId}`,  async () => {
           // put into lock so 2 editors will not update the same record at the same time
           oldRecord = await connector.getRecordByPrimaryKey(resource, recordId as string)
@@ -1186,7 +1188,6 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       agent: { hiddenFromAgents: true },
       request_schema: getFilteredIdsBodySchema,
       handler: async ({ body, adminUser, headers, query, cookies, requestUrl, response }) => {
-        const primaryKeyColumn = this.resourceConfig.columns.find((col) => col.primaryKey);
         let records;
         try {
           // only the primary key is read, so response hooks have nothing heavy to post-process
@@ -1195,11 +1196,11 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
               meta: { requestBody: body },
               extra: { body, query, headers, cookies, requestUrl, response },
             })
-            .list(body.filters ?? [], null, null, [], [primaryKeyColumn.name]);
+            .list(body.filters ?? [], undefined, undefined, [], [this.primaryKeyFieldName]);
         } catch (e) {
           return { ok: false, error: (e as Error).message };
         }
-        return { ok: true, recordIds: records.map((record) => record[primaryKeyColumn.name]) };
+        return { ok: true, recordIds: records.map((record) => record[this.primaryKeyFieldName]) };
       }
     });
 
