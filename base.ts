@@ -389,7 +389,8 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
       path: `/plugin/${this.pluginInstanceId}/frontend_messages`,
       noAuth: true,
       handler: async ({ query }) => {
-        const lang = query.lang;
+        // the endpoint is public and every lang is cached for good, so only supported languages may become cache keys
+        const lang = this.resolveLanguage(query.lang);
 
         // form map of translations
         const translations = await this.getCategoryTranslations('frontend', lang);
