@@ -818,27 +818,28 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   
   async processExtractedMessages(adminforth: IAdminForth, filePath: string) {
     await processFrontendMessagesQueue.wait();
-    // messages file is in i18n-messages.json
-    let messages;
     try {
-      messages = await fs.readJson(filePath);
-      process.env.HEAVY_DEBUG && console.info('🐛 Messages file found');
+      // messages file is in i18n-messages.json
+      let messages;
+      try {
+        messages = await fs.readJson(filePath);
+        process.env.HEAVY_DEBUG && console.info('🐛 Messages file found');
+      } catch (e) {
+        process.env.HEAVY_DEBUG && console.error('🐛 Messages file not yet exists, probably npm run i18n:extract not finished/started yet, might be ok');
+        return;
+      }
+      // loop over missingKeys[i].path and add them to database if not exists
+      const messagesForFeed = messages.missingKeys.map((mk: { path: string, file: string }) => {
+        return {
+          en_string: mk.path,
+          source: mk.file,
+        };
+      });
 
-    } catch (e) {
-      process.env.HEAVY_DEBUG && console.error('🐛 Messages file not yet exists, probably npm run i18n:extract not finished/started yet, might be ok');
-      return;
+      await this.feedCategoryTranslations(messagesForFeed, 'frontend');
+    } finally {
+      processFrontendMessagesQueue.shift();
     }
-    // loop over missingKeys[i].path and add them to database if not exists
-    const messagesForFeed = messages.missingKeys.map((mk: { path: string, file: string }) => {
-      return {
-        en_string: mk.path,
-        source: mk.file,
-      };
-    });
-
-    await this.feedCategoryTranslations(messagesForFeed, 'frontend')
-    
-    
   }
 
 
