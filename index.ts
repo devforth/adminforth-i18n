@@ -642,7 +642,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     const primaryLang = getPrimaryLanguageCode(lang);
     const langName = iso6391.getName(primaryLang);
     const requestSlavicPlurals = requiresSlavicPlurals(lang) && plurals;
-    const region = langSchema.region;
+    const region = langSchema?.type === 'language' ? langSchema.region : undefined;
     const basePrompt = `
       I need to translate strings in JSON to ${langName} language ${replacedLanguageCodeForTranslations || lang.length > 2 ? `BCP-47 code ${langCode}` : `ISO 639-1 code ${langIsoCode}`} from English for my web app.
 

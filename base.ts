@@ -198,12 +198,12 @@ export function isValidSupportedLanguageTag(langCode: SupportedLanguage): boolea
     const schema = parse(String(langCode),
       {
         normalize: true,
-        warning: (reason, code, offset) => {
-          console.warn(`Warning in validating language tag ${langCode}: reason=${reason}, code=${code}, offset=${offset}`);
+        onmessage: ({ reason, ruleId, range }) => {
+          console.warn(`Warning in validating language tag ${langCode}: reason=${reason}, code=${ruleId}, offset=${range[0]}`);
         }
       }
     );
-    const isValid = schema.language?.length === 2;
+    const isValid = schema?.type === 'language' && schema.language.length === 2;
     return isValid;
   } catch (e) {
     return false;
