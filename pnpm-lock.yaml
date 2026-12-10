@@ -12,8 +12,8 @@ importers:
         specifier: ^1.5.5
         version: 1.5.5
       bcp-47:
-        specifier: ^2.1.0
-        version: 2.1.0
+        specifier: ^3.0.0
+        version: 3.0.0
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
@@ -617,8 +617,8 @@ packages:
   bail@1.0.5:
     resolution: {integrity: sha512-xFbRxM1tahm08yHBP16MMjVUAvDaBMD38zsM9EMAUN61omwLmKlOpB/Zku5QkjZ8TZ4vn53pj+t518cH0S03RQ==}
 
-  bcp-47@2.1.0:
-    resolution: {integrity: sha512-9IIS3UPrvIa1Ej+lVDdDwO7zLehjqsaByECw0bu2RRGP73jALm6FYbzI5gWbgHLvNdkvfXB5YrSbocZdOS0c0w==}
+  bcp-47@3.0.0:
+    resolution: {integrity: sha512-wtZRrr5I1nkuQFHw1m/o9q46ikHJTULy/xkEWyZzd73i+nlCiTfou206ZljY6scWcnQ1B30ZDNUDMkmtOY9cCQ==}
 
   before-after-hook@4.0.0:
     resolution: {integrity: sha512-q6tR3RPqIB1pMiTRMFcZwuG5T8vwp+vUvEG0vuI6B+Rikh5BfPp2fQ82c925FOs+b0lcFQ8CFrL+KbilfZFhOQ==}
@@ -3038,7 +3038,7 @@ snapshots:
 
   bail@1.0.5: {}
 
-  bcp-47@2.1.0:
+  bcp-47@3.0.0:
     dependencies:
       is-alphabetical: 2.0.1
       is-alphanumerical: 2.0.1
