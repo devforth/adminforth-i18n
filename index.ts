@@ -729,7 +729,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
             lang,
             countryCode: getCountryCodeFromLangCode(lang as SupportedLanguage),
             failedToTranslate,
-            needToTranslateByLang,
+            needToTranslateByLang: { [lang]: [] },
             promptCost: basePromptTokenLength + banchTokens,
           }
         }
