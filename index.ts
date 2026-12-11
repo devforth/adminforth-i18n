@@ -498,12 +498,13 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
     const backgroundJobsPlugin = this.adminforth.getPluginByClassName<any>('BackgroundJobsPlugin');
 
-    backgroundJobsPlugin.updateJobFieldsAtomically(jobId, async () => {
+    // awaited: a rejection here (e.g. the job was deleted) would otherwise be unhandled and end the process
+    await backgroundJobsPlugin.updateJobFieldsAtomically(jobId, async () => {
       // do all set / get fields in this function to make state update atomic and there is no conflicts when 2 tasks in parallel do get before set.
       // don't do long awaits in this callback, since it has exclusive lock.
-      let totalUsedTokens = await backgroundJobsPlugin.getJobField(jobId, 'totalUsedTokens');
+      let totalUsedTokens = await backgroundJobsPlugin.getJobStateField(jobId, 'totalUsedTokens');
       totalUsedTokens += promptCost;
-      await backgroundJobsPlugin.setJobField(jobId, 'totalUsedTokens', totalUsedTokens);
+      await backgroundJobsPlugin.setJobStateField(jobId, 'totalUsedTokens', totalUsedTokens);
     })
 
 
@@ -809,8 +810,8 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     );
 
     afLogger.info(`Started background job with ID ${jobId} `);
-    await backgroundJobsPlugin.setJobField(jobId, 'totalTranslationTokenCost', totalTranslationTokenCost);
-    await backgroundJobsPlugin.setJobField(jobId, 'totalUsedTokens', 0);
+    await backgroundJobsPlugin.setJobStateField(jobId, 'totalTranslationTokenCost', totalTranslationTokenCost);
+    await backgroundJobsPlugin.setJobStateField(jobId, 'totalUsedTokens', 0);
 
     return jobId
   }
