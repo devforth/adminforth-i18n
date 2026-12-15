@@ -807,11 +807,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       adminUser, // adminuser
       generationTasksInitialData, //initial tasks
       'translation_job_handler', //job handler name
+      { totalTranslationTokenCost, totalUsedTokens: 0 },
     );
 
     afLogger.info(`Started background job with ID ${jobId} `);
-    await backgroundJobsPlugin.setJobStateField(jobId, 'totalTranslationTokenCost', totalTranslationTokenCost);
-    await backgroundJobsPlugin.setJobStateField(jobId, 'totalUsedTokens', 0);
 
     return jobId
   }
