@@ -387,6 +387,10 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
     server.endpoint({
       method: 'GET',
       path: `/plugin/${this.pluginInstanceId}/frontend_messages`,
+      agent: {
+        onlyReadsData: true,
+        callsExternalServices: false,
+      },
       noAuth: true,
       handler: async ({ query }) => {
         // the endpoint is public and every lang is cached for good, so only supported languages may become cache keys

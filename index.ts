@@ -1145,6 +1145,11 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     server.endpoint({
       method: 'POST',
       path: `/plugin/${this.pluginInstanceId}/translate-selected-to-languages`,
+      agent: {
+        requiresHumanApproval: false,
+        idempotent: true,
+        callsExternalServices: true,
+      },
       noAuth: false,
       request_schema: translateSelectedBodySchema,
       handler: async ({ body, tr, adminUser, response }) => {
