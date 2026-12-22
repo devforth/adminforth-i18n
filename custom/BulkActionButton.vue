@@ -154,7 +154,7 @@
             jobInfoStore.openJobInfoPopup(jobId);
           }
         } else {
-          adminforth.alert({ message: res.errorMessage || t('Failed to translate selected items. Please, try again.'), variant: 'danger' });
+          adminforth.alert({ message: res.error || t('Failed to translate selected items. Please, try again.'), variant: 'danger' });
         }
     } catch (e) {
       console.error('Failed to translate selected items:', e);
