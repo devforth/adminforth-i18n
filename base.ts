@@ -321,7 +321,7 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
     if (params) {
       for (const [key, value] of Object.entries(params)) {
         if (result) {
-          result = result.replace(`{${key}}`, value);
+          result = result.split(`{${key}}`).join(String(value));
         }
       }
     }
