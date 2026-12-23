@@ -334,9 +334,9 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
 
     if (choicesLength > 2) {
       // this is slavic pluralization
-      return choices[this.slavicPluralRule(number, choicesLength)];
+      return choices[requiresSlavicPlurals(lang) || choicesLength > 3 ? this.slavicPluralRule(number, choicesLength) : number === 0 ? 0 : number === 1 ? 1 : 2];
     } else {
-      return number === 1 ? choices[0] : choices[1];
+      return number === 1 ? choices[0] : choices[1] ?? choices[0];
     }
   }
 

@@ -306,7 +306,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         for (const lang of langsChanged) {
           this.clearTranslationCache(oldRecord[this.options.categoryFieldName], lang, oldRecord[this.enFieldName]);
         }
-        this.updateUntranslatedMenuBadge();
+        this.updateUntranslatedMenuBadge().catch((e) => afLogger.error(`Failed to update the badge of untranslated strings: ${e}`));
       }
       // clear frontend cache for all lan
       return { ok: true };
@@ -317,7 +317,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       for (const lang of this.options.supportedLanguages) {
         this.clearTranslationCache(record[this.options.categoryFieldName], lang, record[this.enFieldName]);
       }
-      this.updateUntranslatedMenuBadge();
+      this.updateUntranslatedMenuBadge().catch((e) => afLogger.error(`Failed to update the badge of untranslated strings: ${e}`));
       return { ok: true };
     });
 
@@ -525,7 +525,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
     for (const [schemaKey, translatedStr] of Object.entries(res) as [string, string][]) {
       const enStr = schemaKeyToEnString.get(schemaKey) || schemaKey;
-      const translationsTargeted = translations.filter(t => t[this.enFieldName] === enStr);
+      const translationsTargeted = translations.filter(t => t[this.enFieldName] === enStr && !t[this.trFieldNames[lang]]);
       // might be several with same en_string
       for (const translation of translationsTargeted) {
         //translation[this.trFieldNames[lang]] = translatedStr;
@@ -542,6 +542,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         // make sure LLM did not screw up with template params
         if (translation[this.enFieldName].includes('{') && !ensureTemplateHasAllParams(translation[this.enFieldName], translatedStr)) {
           console.warn(`LLM Screwed up with template params mismatch for "${translation[this.enFieldName]}"on language ${lang}, it returned "${translatedStr}"`);
+          failedToTranslate.push({ lang: lang as SupportedLanguage, en_string: enStr, failedReason: 'Template params mismatch' });
           continue;
         }
         updateStrings[
@@ -729,7 +730,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
             updateStrings,
             lang,
             countryCode: getCountryCodeFromLangCode(lang as SupportedLanguage),
-            failedToTranslate,
+            failedToTranslate: [],
             needToTranslateByLang: { [lang]: [] },
             promptCost: basePromptTokenLength + banchTokens,
           }
@@ -755,7 +756,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     const translations = await this.adminforth.resource(this.resourceConfig.resourceId)
       .asUser(adminUser)
       .list(Filters.IN(this.primaryKeyFieldName, selectedIds));
-    const languagesToProcess = selectedLanguages || this.options.supportedLanguages;
+    const languagesToProcess = this.targetLanguages().filter((lang) => !selectedLanguages || selectedLanguages.includes(lang));
     for (const lang of languagesToProcess) {
       if (lang === SOURCE_LANGUAGE) {
         // all strings are in source language, no need to translate
@@ -837,6 +838,8 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       });
 
       await this.feedCategoryTranslations(messagesForFeed, 'frontend');
+    } catch (e) {
+      afLogger.error(`Failed to process extracted messages: ${e}`);
     } finally {
       processFrontendMessagesQueue.shift();
     }
@@ -999,11 +1002,16 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         const resource = adminforth.resource(resourceConfig.resourceId);
         const translation = await resource.get([Filters.EQ(this.enFieldName, msg), Filters.EQ(this.options.categoryFieldName, category)]);
         if (!translation) {
-          await resource.create({
-            [this.enFieldName]: msg,
-            [this.options.categoryFieldName]: category,
-          });
-          this.updateUntranslatedMenuBadge();
+          try {
+            await resource.create({
+              [this.enFieldName]: msg,
+              [this.options.categoryFieldName]: category,
+            });
+          } catch (e) {
+            afLogger.error(`Failed to store the string "${msg}" for translation: ${e}`);
+            return msg; // not cached, the next call tries again
+          }
+          this.updateUntranslatedMenuBadge().catch((e) => afLogger.error(`Failed to update the badge of untranslated strings: ${e}`));
         }
 
         // do this check here, to faster register missing translations
@@ -1067,7 +1075,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     }));
 
     // updateBadge
-    this.updateUntranslatedMenuBadge();
+    this.updateUntranslatedMenuBadge().catch((e) => afLogger.error(`Failed to update the badge of untranslated strings: ${e}`));
   }
 
 

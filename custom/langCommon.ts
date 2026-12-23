@@ -39,7 +39,7 @@ export async function setLang({ setLocaleMessage, locale }: any, pluginInstanceI
 
     // set dayjs locale
     try {
-        await dayjsLocales[langIso]();
+        await (dayjsLocales[langIso.toLowerCase()] ?? dayjsLocales[langIso.split('-')[0]])();
         dayjs.locale(langIso);
     } catch {
         dayjs.locale('en');
