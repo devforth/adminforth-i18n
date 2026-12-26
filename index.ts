@@ -289,7 +289,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       for (const lang of this.targetLanguages()) {
         if (updates[this.trFieldNames[lang]]) {  // if user set '', it will have '' in updates, then it is fine, we shoudl nto check it
           if (!ensureTemplateHasAllParams(oldRecord[this.enFieldName], updates[this.trFieldNames[lang]])) {
-            return { ok: false, error: `Template params mismatch for ${updates[this.enFieldName]}. Template param names should be the same as in original string. E. g. 'Hello {name}', should be 'Hola {name}' and not 'Hola {nombre}'!` };
+            return { ok: false, error: `Template params mismatch for ${oldRecord[this.enFieldName]}. Template param names should be the same as in original string. E. g. 'Hello {name}', should be 'Hola {name}' and not 'Hola {nombre}'!` };
           }
         }
       }
@@ -335,7 +335,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         return { ok: true }
       });
       hooks.show.afterDatasourceResponse.push(async ({ response }: { response: any }): Promise<{  ok: boolean, error?: string }> => {
-        addIncompleteField(response.length && response[0]);
+        response.forEach(addIncompleteField);
         return { ok: true }
       });
 
@@ -871,7 +871,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   validateConfigAfterDiscover(adminforth: IAdminForth, resourceConfig: AdminForthResource) {
     // optional method where you can safely check field types after database discovery was performed
     // ensure each trFieldName (apart from enFieldName) is nullable column of type string
-    const backgroundJobsPlugin = adminforth.getPluginByClassName<any>('BackgroundJobsPlugin');
+    const backgroundJobsPlugin = adminforth.getPluginsByClassName('BackgroundJobsPlugin').length && adminforth.getPluginByClassName<any>('BackgroundJobsPlugin');
 
     if (!backgroundJobsPlugin) {
       throw new Error(`BackgroundJobsPlugin is required for ${this.constructor.name} to work, please add it to your plugins`);
@@ -921,6 +921,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         await setTaskStateField(stateToSave);
 
         this.adminforth.websocket.publish('/translation_progress', {});
+        this.updateUntranslatedMenuBadge().catch((e) => afLogger.error(`Failed to update the badge of untranslated strings: ${e}`));
         if (bunchResult && !bunchResult.ok) {
           afLogger.error(`Failed to translate bunch for language ${initialState.lang} in plugin ${this.constructor.name}: ${bunchResult.error}`);
           throw new AiTranslateError(bunchResult.error!);

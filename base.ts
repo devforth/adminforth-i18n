@@ -329,7 +329,7 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
   }
 
   applyPluralization(str: string, number: number, lang: string): string {
-    const choices = str.split(PLURAL_SEPARATOR);
+    const choices = str.split(PLURAL_SEPARATOR).map((choice) => choice.trim());
     const choicesLength = choices.length;
 
     if (choicesLength > 2) {
