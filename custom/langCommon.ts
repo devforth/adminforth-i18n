@@ -79,8 +79,9 @@ export function getLocalLang(supportedLanguages: {code}[], primaryLanguage?: Sup
         return lsLang;
     }
     // read lang from navigator and try find what we have in supported languages
-    const lang = navigator.language.split('-')[0];
-    const foundLang = supportedLanguages.find((l) => l.code == lang);
+    const lang = navigator.language.toLowerCase();
+    const foundLang = supportedLanguages.find((l) => l.code.toLowerCase() == lang)
+        ?? supportedLanguages.find((l) => l.code.toLowerCase() == lang.split('-')[0]);
     if (foundLang) {
         return foundLang.code;
     }

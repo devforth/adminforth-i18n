@@ -170,6 +170,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     }
     this.primaryKeyFieldName = primaryKeyFieldName;
 
+    // an existing en_string column always holds the originals, the option names the column of a resource without it
+    const enDefault = `${SOURCE_LANGUAGE}_string`;
+    this.enFieldName = (!resourceConfig.columns.some(c => c.name === enDefault) && this.options.translationFieldNames?.[SOURCE_LANGUAGE]) || enDefault;
+
     // parse trFieldNames
     for (const lang of this.targetLanguages()) {
       if (this.options.translationFieldNames?.[lang]) {
@@ -205,8 +209,6 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         },
       };
     }
-
-    this.enFieldName = this.trFieldNames[SOURCE_LANGUAGE] || `${SOURCE_LANGUAGE}_string`;
 
     this.fullCompleatedFieldValue = this.completedLangsValue(() => true);
 
@@ -726,7 +728,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
                 ...s,
                 schemaKey: schemaKeyByEnString[s.en_string],
               })),
-            translations: translations.filter(t => stringBanchCopy.includes(t.en_string)),
+            translations: translations.filter(t => stringBanchCopy.includes(t[this.enFieldName])),
             updateStrings,
             lang,
             countryCode: getCountryCodeFromLangCode(lang as SupportedLanguage),
