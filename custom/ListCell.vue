@@ -17,11 +17,11 @@
           </template> 
           <IconCircleCheck
             v-if="record[meta?.reviewedCheckboxesFieldName]?.[props.column.name]"
-            class="w-4 h-4 text-lightSuccess dark:text-darkSuccess"
+            class="w-4 h-4 text-success"
           />
           <IconCircleHelp
             v-else
-            class="w-4 h-4 text-lightWarning dark:text-darkWarning"
+            class="w-4 h-4 text-warning"
           />
         </Tooltip>
       </span>
@@ -45,7 +45,7 @@
         ref="inputHolder"
       >
         <ColumnValueInputWrapper
-          class="flex-grow"
+          class="grow"
           ref="input"
           :source="'edit'"
           :column="column"

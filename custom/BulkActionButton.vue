@@ -21,9 +21,9 @@
   >
     <template #trigger>
       <span class="flex items-center gap-2">
-        <IconLanguages class="w-4 h-4 shrink-0 text-lightInputIconColor dark:text-darkInputIconColor" aria-hidden="true" />
+        <IconLanguages class="w-4 h-4 shrink-0 text-text-muted" aria-hidden="true" />
         <span class="truncate max-w-[60vw] md:max-w-none">{{props.checkboxes.length === 0 ? t('Translate filtered') : t('Translate selected ({count})', { count: props.checkboxes.length })}}</span>
-        <span class="inline-flex items-center h-[1.125rem] px-1.5 rounded-full border border-lightPrimary/30 bg-lightPrimary/10 text-lightPrimary text-[11px] font-semibold dark:border-darkPrimary/40 dark:bg-darkPrimary/15 dark:text-darkPrimary">
+        <span class="inline-flex items-center h-4.5 px-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-[11px] font-semibold dark:border-primary/40 dark:bg-primary/15">
           {{t('AI')}}
         </span>
       </span>

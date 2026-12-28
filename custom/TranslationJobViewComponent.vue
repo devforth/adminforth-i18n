@@ -2,18 +2,18 @@
 <template>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 my-3 mt-5">
       <div class="flex items-center space-x-1">
-        <span class="text-lightInputIconColor dark:text-darkInputIconColor">{{ t('Total tokens will be used for translation:') }}</span>
-        <span class="text-lg font-semibold tabular-nums text-lightInputText dark:text-darkInputText">{{ new Number(props.job.state?.totalTranslationTokenCost).toLocaleString() || 0 }}</span>
+        <span class="text-text-muted">{{ t('Total tokens will be used for translation:') }}</span>
+        <span class="text-lg font-semibold tabular-nums text-text">{{ new Number(props.job.state?.totalTranslationTokenCost).toLocaleString() || 0 }}</span>
       </div>
       <div class="flex items-center space-x-1">
-        <span class="text-lightInputIconColor dark:text-darkInputIconColor">{{ t('Total translation token used:') }}</span>
-        <span class="text-lg font-semibold tabular-nums text-lightInputText dark:text-darkInputText">{{ new Number(props.job.state?.totalUsedTokens).toLocaleString() || 0 }}</span>
+        <span class="text-text-muted">{{ t('Total translation token used:') }}</span>
+        <span class="text-lg font-semibold tabular-nums text-text">{{ new Number(props.job.state?.totalUsedTokens).toLocaleString() || 0 }}</span>
       </div>
     </div> 
     <div class="grid grid-cols-3 gap-2">
       <div 
         v-if="!isFetchingTasks"
-        class="bg-lightSecondaryDarken border-lightTableBorder dark:bg-darkSecondaryLighten dark:border-darkTableBorder px-2 py-2 rounded-default border max-w-64 w-full flex items-center justify-between gap-2" 
+        class="bg-surface-hover border-border px-2 py-2 rounded-default border max-w-64 w-full flex items-center justify-between gap-2" 
         v-for="(task, index) in translationTasks" 
         :key="index"
       >
@@ -42,7 +42,7 @@
       >
         <IconChevronLeft />
       </Button>
-      <span class="text-sm tabular-nums text-lightInputIconColor dark:text-darkInputIconColor">
+      <span class="text-sm tabular-nums text-text-muted">
         {{ t('Page {page}', { page: page + 1 }) }}
       </span>
       <Button
