@@ -98,10 +98,18 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   // sorted by name list of all supported languages, without en e.g. 'al|ro|uk'
   fullCompleatedFieldValue!: string;
 
+  recordLock = new RAMLock();
+
   constructor(options: PluginOptions) {
     super(options);
     this.cache = new CachingAdapterMemory();
     this.trFieldNames = {};
+  }
+
+  // saved jobs keep the name of their handler, and the last i18n plugin of an app has handled all of them until now
+  get jobHandlerName(): string {
+    const isLast = this.adminforth.getPluginsByClassName(this.className).at(-1) === this;
+    return isLast ? 'translation_job_handler' : `translation_job_handler-${this.pluginInstanceId}`;
   }
 
   // translated languages joined by '|', e.g. 'uk|ja', stored in completedFieldName to filter not fully translated strings
@@ -282,7 +290,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     }
 
     // disable create allowedActions for translations
-    resourceConfig.options.allowedActions.create = false;
+    resourceConfig.options.allowedActions = { ...resourceConfig.options.allowedActions, create: false };
 
     const hooks = resourceConfig.hooks as FilledResourceHooks;
 
@@ -558,18 +566,22 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     // here we need to save updateStrings
     await Promise.all(
       Object.entries(updateStrings).map(
-        async ([_, { updates, strId }]: [string, { updates: any, category: string, strId: string }]) => {
+        ([_, { updates, strId }]) => this.recordLock.run(`edit-trans-${strId}`, async () => {
+          // get old full record
+          const oldRecord = await this.adminforth.resource(this.resourceConfig.resourceId).get([Filters.EQ(this.primaryKeyFieldName, strId)]);
+          // the record may have the same English text but be translated already
+          if (!oldRecord || oldRecord[this.trFieldNames[lang]]) {
+            return;
+          }
+
           const fields = { ...updates };
           if (this.options.completedFieldName) {
-            // get old full record
-            const oldRecord = await this.adminforth.resource(this.resourceConfig.resourceId).get([Filters.EQ(this.primaryKeyFieldName, strId)]);
-
             // because this will translate all languages, we can set completedLangs to all languages
             fields[this.options.completedFieldName] = await this.computeCompletedFieldValue({ ...oldRecord, ...updates });
           }
 
           await this.adminforth.resource(this.resourceConfig.resourceId).update(strId, fields);
-        }
+        })
       )
     );
     
@@ -809,7 +821,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       `Translate ${selectedIds.length} items`, //job name
       adminUser, // adminuser
       generationTasksInitialData, //initial tasks
-      'translation_job_handler', //job handler name
+      this.jobHandlerName, //job handler name
       { totalTranslationTokenCost, totalUsedTokens: 0 },
     );
 
@@ -881,7 +893,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
     backgroundJobsPlugin.registerTaskHandler({
       // job handler name
-      jobHandlerName: 'translation_job_handler',
+      jobHandlerName: this.jobHandlerName,
       //handler function
       handler: async ({ jobId, setTaskStateField, getTaskStateField }: { jobId: string, setTaskStateField: (state: any) => Promise<void>, getTaskStateField: () => Promise<any> }) => {
         const initialState: {    
@@ -938,7 +950,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     })
 
     backgroundJobsPlugin.registerTaskDetailsComponent({
-      jobHandlerName: 'translation_job_handler', // Handler name
+      jobHandlerName: this.jobHandlerName, // Handler name
       component: { 
         file: this.componentPath('TranslationJobViewComponent.vue')  //custom component for the job details
       },
@@ -1085,8 +1097,6 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   setupEndpoints(server: IHttpServer) {
     super.setupEndpoints(server);
 
-    const lock = new RAMLock();
-
     server.endpoint({
       method: 'POST',
       path: `/plugin/${this.pluginInstanceId}/update-field`,
@@ -1113,7 +1123,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
 
         let oldRecord;
         let result!: { error?: string };
-        await lock.run(`edit-trans-${recordId}`,  async () => {
+        await this.recordLock.run(`edit-trans-${recordId}`,  async () => {
           // put into lock so 2 editors will not update the same record at the same time
           oldRecord = await connector.getRecordByPrimaryKey(resource, recordId as string)
 

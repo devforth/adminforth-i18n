@@ -61,7 +61,6 @@
   import { useFiltersStore } from '@/stores/filters';
   import { useBackgroundJobApi } from '@/custom/plugins/BackgroundJobsPlugin/useBackgroundJobApi.ts';
 
-  const filtersStore = useFiltersStore();
   const jobInfoStore = useBackgroundJobApi();
 
   const { t } = useI18n();
@@ -81,7 +80,11 @@
       pluginInstanceId: string;
     };
     clearCheckboxes: () => void;
+    // an inline list passes its own filters, and the ones that limit it to the parent record
+    filtersStore?: ReturnType<typeof useFiltersStore>;
+    baseFilters?: any[];
   }>();
+  const filtersStore = props.filtersStore ?? useFiltersStore();
 
 
   const dialogRef = ref();
@@ -164,7 +167,7 @@
   }
 
   async function getListOfIds() {
-    const filters = filtersStore.getFilters();
+    const filters = [...(props.baseFilters ?? []), ...filtersStore.getFilters()];
     let res;
     try {
       res = await callAdminForthApi({
