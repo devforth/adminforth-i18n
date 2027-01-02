@@ -24,8 +24,8 @@ Under the hood it uses vue-i18n library and provides several additional faciliti
 To install the plugin:
 
 ```bash
-pnpm add @adminforth/i18n --save
-pnpm add @adminforth/completion-adapter-openai-responses --save
+pnpm add @adminforth/i18n
+pnpm add @adminforth/completion-adapter-openai-responses
 ```
 
 For example lets add translations to next 4 languages: Ukrainian, Japanese, French, Spanish. Also we will support basic translation for English.
@@ -47,12 +47,14 @@ model translations {
     source          String?
     completedLangs   String?
     
-    // we need both indexes on en_string+category and separately on category
-    @@index([en_string, category])
+    // en_string+category must be unique, category needs its own index
+    @@unique([en_string, category])
     @@index([category])
     @@index([completedLangs])
 }
 ```
+
+The unique index keeps two instances of the app from storing the same string twice. An existing table may already have duplicates, so delete them before you add this index. On MySQL keep the plain `@@index([en_string, category])`: with the default collation "Save" and "save" are equal there, and a unique index would refuse one of them.
 
 If you want more languages, just add more fields like `uk_string`, `ja_string`, `fr_string`, `es_string` to the model.
 
@@ -384,6 +386,10 @@ For English it will use 2 pluralization forms (1 and other), for Slavic language
 instructs the model and gives it examples. So if you are using cheap model we recommend reviewing generated translations for plurals and fixing them manually. You can use filter with '|' parameter to filter out strings with pluralisation.
 
 
+## Size and number of translation requests
+
+Texts go to the completion adapter in batches. `inputTokensPerBatch` sets the size of one batch in tokens, default is `30000`. `parallelTranslationLimit` sets how many batches are translated at the same time, default is `20`. Lower them when your AI provider answers with rate limit or context size errors.
+
 ## Limiting access to translating
 
 If you want to limit access to translations resource only to developers or translators, you can use [limiting access](/docs/tutorial/Customization/limitingAccess/) feature. 
@@ -405,8 +411,8 @@ model translations {
   //diff-add
     reviewed          String? 
     
-    // we need both indexes on en_string+category and separately on category
-    @@index([en_string, category])
+    // en_string+category must be unique, category needs its own index
+    @@unique([en_string, category])
     @@index([category])
     @@index([completedLangs])
 }  
@@ -473,17 +479,17 @@ const greeting: Ref<string> = ref('');
 const { alert } = useAdminforth();
 
 onMounted(async () => {
-  try {
-    const data = await callApi({path: '/api/greeting', method: 'GET'});
-    greeting.value = data.text;
-  } catch (error) {
+  const data = await callApi({path: '/api/greeting', method: 'GET'});
+  if (!data) return; // the request failed, callApi has already shown a message
+  if (data.error) {
     alert({
-      message: `Error fetching data: ${error.message}`,
+      message: `Error fetching data: ${data.error}`,
       variant: 'danger',
       timeout: 'unlimited'
     });
     return;
   }
+  greeting.value = data.text;
 })
 </script>
 ```
@@ -515,6 +521,8 @@ import express from 'express';
 
 As you can see we should use `admin.express.translatable` middleware which will inject `tr` function to the request object.
 First param is the string to translate, second is the category of the string (actually you can use any string here), and the third is the variables object.
+
+Put changing values such as names and numbers into the params, not into the string itself: every different string adds a row to the translations table.
 
 If you don't use params, you can use `tr` without third param:
 
@@ -552,7 +560,7 @@ Pluralisation rules are the same as in frontend
 
 ## Translating messages within bulk action
 
-The `label`, `bulkConfirmationMessage`, and `bulkSuccessMessage` fields of bulk actions are static strings and are translated automatically by AdminForth. However, a **dynamic** success message returned from inside `bulkHandler` must be translated manually using the `tr` helper that is injected into the handler.
+The `name`, `bulkConfirmationMessage`, and `bulkSuccessMessage` fields of actions are static strings and are translated automatically by AdminForth. However, a **dynamic** success message returned from inside `bulkHandler` must be translated manually using the `tr` helper that is injected into the handler.
 
 Let's rework the bulk action from the [Actions example](/docs/tutorial/Customization/Actions/#dedicated-bulk-handler) to use translations:
 

@@ -47,18 +47,28 @@ interface ICachingAdapter {
   clear(key: string): Promise<void>;
 }
 
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX_ENTRIES = 10_000;
+
+// clear() works in this process only, others serve a changed translation until its TTL ends
 class CachingAdapterMemory implements ICachingAdapter {
-  cache: Record<string, any> = {};
+  cache = new Map<string, { value: any, expiresAt: number }>();
   async get(key: string) {
-    return this.cache[key];
+    const entry = this.cache.get(key);
+    if (entry && entry.expiresAt > Date.now()) {
+      return entry.value;
+    }
+    this.cache.delete(key);
   }
   async set(key: string, value: any) {
-    this.cache[key] = value;
+    this.cache.delete(key);
+    this.cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+    if (this.cache.size > CACHE_MAX_ENTRIES) {
+      this.cache.delete(this.cache.keys().next().value!);
+    }
   }
   async clear(key: string) {
-    if (this.cache[key]) {
-      delete this.cache[key];
-    }
+    this.cache.delete(key);
   }
 }
 
@@ -90,6 +100,8 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   trFieldNames: Record<string, string>;
   enFieldName!: string;
   cache: ICachingAdapter;
+  // grows with every clear: texts read before a clear are old and must not get into the cache after it
+  cacheVersion = 0;
   primaryKeyFieldName!: string;
   menuItemWithBadgeId?: string;
 
@@ -132,6 +144,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
   }
 
   clearTranslationCache(category: string, lang: string, enString: string) {
+    this.cacheVersion++;
     this.cache.clear(this.categoryCacheKey(category, lang));
     this.cache.clear(this.messageCacheKey(category, lang, enString));
   }
@@ -631,21 +644,14 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         return Math.max(1, Math.ceil(value.length / 3));
       }
     };
-    
 
-    const tokenLengthPerString = async ({ str, id }: { str: string; id: string }): Promise<void> => {
-      const objectToPush = {
-        en_string: str,
-        numOfTokens: await getTokenLength(`"${str}":"", \n`)
-      };
-      enStringsTokenLengthCache[id] = objectToPush;
-    }
-    const promises = strings.map(s => limit(() => tokenLengthPerString({ str: s.en_string, id: s.id })));
-
-    await Promise.all(promises);
     if (strings.length === 0) {
       return;
     }
+    // all strings are counted at once, because some adapters send a network request for every count
+    const promptLine = (en_string: string) => `"${en_string}":"", \n`;
+    const allLines = strings.map(s => promptLine(s.en_string)).join('');
+    const tokensPerChar = await getTokenLength(allLines) / allLines.length;
 
     const replacedLanguageCodeForTranslations = this.options.translateLangAsBCP47Code && langIsoCode.length === 2 ? this.options.translateLangAsBCP47Code[langIsoCode as LanguageCode] : null;
     const langSchema = parse(String(langIsoCode), 
@@ -673,9 +679,13 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       \`\`\`
     `;
 
-    const failedToTranslate: IFailedTranslation[] = [];
     const basePromptTokenLength = await getTokenLength(basePrompt);
     const allowedTokensAmountForFields = maxInputTokens - basePromptTokenLength;
+    await Promise.all(strings.map(({ id, en_string }) => limit(async () => {
+      const share = Math.ceil(promptLine(en_string).length * tokensPerChar);
+      // a share is not exact, so a string that looks too long for a batch is counted alone before it is refused
+      enStringsTokenLengthCache[id] = share > allowedTokensAmountForFields ? await getTokenLength(promptLine(en_string)) : share;
+    })));
     const stringsToTranslate: Record<string, StringToTranslate> = Object.fromEntries(strings.map(s => [s.id, s]));
     const generationTasksInitialData = []
     while (Object.keys(stringsToTranslate).length !== 0) {
@@ -684,7 +694,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       let banchTokens = 0;
       for (const id of Object.keys(stringsToTranslate)) {
         const { en_string } = stringsToTranslate[id];
-        const numberOfTokensForString = enStringsTokenLengthCache[id]?.numOfTokens || 0;
+        const numberOfTokensForString = enStringsTokenLengthCache[id];
         if( banchTokens + numberOfTokensForString <= allowedTokensAmountForFields ) {
           stringBanch.push( en_string );
           stringIdsInBatch.push(id);
@@ -694,19 +704,18 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         }
       }
       if ( stringBanch.length === 0 ) {
-        Object.values(stringsToTranslate).forEach(s => {
-          failedToTranslate.push({
+        const failedToTranslate = Object.values(stringsToTranslate).map(s => ({
+          lang,
+          en_string: s.en_string,
+          failedReason: "Not enough input generation tokens"
+        }));
+        generationTasksInitialData.push({
+          state: {
+            taskName: `Translate ${failedToTranslate.length} strings`,
             lang,
-            en_string: s.en_string,
-            failedReason: "Not enough input generation tokens"
-          });
-          generationTasksInitialData.push(
-            { 
-              state: {
-                failedToTranslate,
-              }
-            }
-          )
+            countryCode: getCountryCodeFromLangCode(lang),
+            failedToTranslate,
+          }
         });
         break;
       }
@@ -762,14 +771,15 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       selectedIds: string[], 
       selectedLanguages?: SupportedLanguage[],
       adminUser: AdminUser,
-    }): Promise<string>
+    }): Promise<string | null>
     {
     const needToTranslateByLang: Partial<Record<SupportedLanguage, StringToTranslate[]>> = {};
 
+    const selectedFilter = Filters.IN(this.primaryKeyFieldName, selectedIds);
     // only the records the user can list are translated, row scope of the resource included
     const translations = await this.adminforth.resource(this.resourceConfig.resourceId)
-      .asUser(adminUser)
-      .list(Filters.IN(this.primaryKeyFieldName, selectedIds));
+      .asUser(adminUser, { meta: { requestBody: { selectedIds, selectedLanguages, filters: [selectedFilter], sort: [] } } })
+      .list(selectedFilter);
     const languagesToProcess = this.targetLanguages().filter((lang) => !selectedLanguages || selectedLanguages.includes(lang));
     for (const lang of languagesToProcess) {
       if (lang === SOURCE_LANGUAGE) {
@@ -814,6 +824,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       )
     );
 
+
+    if (generationTasksInitialData.length === 0) {
+      return null;
+    }
 
     const totalTranslationTokenCost = generationTasksInitialData.reduce((a, b) => a + (b.state?.promptCost || 0), 0);
     const backgroundJobsPlugin = this.adminforth.getPluginByClassName<any>('BackgroundJobsPlugin');
@@ -1003,6 +1017,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     if (!this.externalAppOnly) {
       this.tryProcessAndWatch(adminforth);
 
+      const newStringLock = new RAMLock();
       this.installBackendTranslator(adminforth, async (msg, category, lang) => {
         if (category === 'frontend') {
           throw new Error(`Category 'frontend' is reserved for frontend messages, use any other category for backend messages`);
@@ -1014,13 +1029,20 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         if (cached) {
           return cached;
         }
+        const cacheVersion = this.cacheVersion;
         const resource = adminforth.resource(resourceConfig.resourceId);
-        const translation = await resource.get([Filters.EQ(this.enFieldName, msg), Filters.EQ(this.options.categoryFieldName, category)]);
+        const filters = [Filters.EQ(this.enFieldName, msg), Filters.EQ(this.options.categoryFieldName, category)];
+        const translation = await resource.get(filters);
         if (!translation) {
           try {
-            await resource.create({
-              [this.enFieldName]: msg,
-              [this.options.categoryFieldName]: category,
+            await newStringLock.run(`${category}:${msg}`, async () => {
+              // another call may have stored it while this one was waiting
+              if (!await resource.get(filters)) {
+                await resource.create({
+                  [this.enFieldName]: msg,
+                  [this.options.categoryFieldName]: category,
+                });
+              }
             });
           } catch (e) {
             afLogger.error(`Failed to store the string "${msg}" for translation: ${e}`);
@@ -1032,7 +1054,9 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
         // do this check here, to faster register missing translations
         const result = lang === SOURCE_LANGUAGE ? msg : translation?.[this.trFieldNames[lang]] || msg;
         // cache so even if key does not exist, we will not hit database
-        await this.cache.set(cacheKey, result);
+        if (cacheVersion === this.cacheVersion) {
+          await this.cache.set(cacheKey, result);
+        }
         return result;
       });
     }
@@ -1045,11 +1069,16 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     if (cached) {
       return cached;
     }
+    const cacheVersion = this.cacheVersion;
     const allTranslations = await resource.list([Filters.EQ(this.options.categoryFieldName, category)]);
+    // a string can be stored twice, so translated rows come once more at the end to win over an empty row
+    const translatedRows = allTranslations.filter((tr) => tr[this.trFieldNames[lang]]);
     const translations = this.fallbackToOriginal(Object.fromEntries(
-      allTranslations.map((tr) => [tr[this.enFieldName], tr[this.trFieldNames[lang]]]),
+      [...allTranslations, ...translatedRows].map((tr) => [tr[this.enFieldName], tr[this.trFieldNames[lang]]]),
     ));
-    await this.cache.set(cacheKey, translations);
+    if (cacheVersion === this.cacheVersion) {
+      await this.cache.set(cacheKey, translations);
+    }
     return translations;
   }
 
@@ -1068,10 +1097,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
     await Promise.all(missingKeysDeduplicated.map(async (missingKey: any) => {
       const key = missingKey.en_string;
       const source = missingKey.source;
-      const exists = await adminforth.resource(this.resourceConfig.resourceId).count([
+      const countStored = () => adminforth.resource(this.resourceConfig.resourceId).count([
         Filters.EQ(this.enFieldName, key), Filters.EQ(this.options.categoryFieldName, category)
       ]);
-      if (exists) {
+      if (await countStored()) {
         return;
       }
       if (!key) {
@@ -1085,7 +1114,10 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
       try {
         await adminforth.resource(this.resourceConfig.resourceId).create(record);
       } catch (e) {
-        console.error('🐛 Error creating record', e);
+        // with a unique index in the table another instance may have stored the string first
+        if (!await countStored().catch(() => 0)) {
+          console.error('🐛 Error creating record', e);
+        }
       }
     }));
 
@@ -1191,7 +1223,7 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
           return { ok: false, error: typeof allowedActions.edit === 'string' ? allowedActions.edit : 'Action is not allowed' };
         }
 
-        let jobId: string;
+        let jobId: string | null;
         try {
           jobId = await this.bulkTranslate({
             selectedIds: selectedIds as string[],
@@ -1200,6 +1232,9 @@ export default class I18nPlugin extends I18nBase<PluginOptions> {
           });
         } catch (e) {
           return { ok: false, error: (e as Error).message };
+        }
+        if (jobId === null) {
+          return { ok: false, error: 'Nothing to translate for the selected strings and languages' };
         }
 
         return { 

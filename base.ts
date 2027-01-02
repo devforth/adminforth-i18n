@@ -318,12 +318,9 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
       result = this.applyPluralization(result, pluralizationNumber, lang);
     }
 
-    if (params) {
-      for (const [key, value] of Object.entries(params)) {
-        if (result) {
-          result = result.split(`{${key}}`).join(String(value));
-        }
-      }
+    if (params && result) {
+      // one pass, so a value which contains the name of another placeholder stays as it is
+      result = result.replace(/{([^{}]+)}/g, (placeholder, key) => Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : placeholder);
     }
     return result;
   }
@@ -393,7 +390,7 @@ export abstract class I18nBase<O extends I18nBaseOptions = I18nBaseOptions> exte
       },
       noAuth: true,
       handler: async ({ query }) => {
-        // the endpoint is public and every lang is cached for good, so only supported languages may become cache keys
+        // the endpoint is public and every lang is cached, so only supported languages may become cache keys
         const lang = this.resolveLanguage(query.lang);
 
         // form map of translations

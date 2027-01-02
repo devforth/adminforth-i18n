@@ -12,7 +12,7 @@
       },
       { 
         label: t('Translate'),
-        onclick: async (dialog) => { await runTranslation(); dialog.hide(); } ,
+        onclick: async (dialog) => { if (await runTranslation()) { dialog.hide(); } } ,
         options: {
           disabled: noneChecked 
         }
@@ -131,9 +131,14 @@
   async function runTranslation() {
     isLoading.value = true;
   
+    let started = false;
     let listOfIds = []; 
     if (props.checkboxes.length === 0) {
       listOfIds = await getListOfIds();
+      if (!listOfIds) {
+        isLoading.value = false;
+        return false;
+      }
     } else {
       listOfIds = props.checkboxes;
     }
@@ -147,12 +152,13 @@
         },
         silentError: true,
       });
-      props.clearCheckboxes();
         if (res.ok) {
+          started = true;
+          props.clearCheckboxes();
           adminforth.alert({ message: `Running translation job`, variant: 'success' });
           console.log('Received record IDs for filtered selector:', res);
           const jobId = res.jobId;
-          if (jobId) {
+          if (jobId != null) {
             console.log('Opening job info popup for jobId:', jobId);
             jobInfoStore.openJobInfoPopup(jobId);
           }
@@ -164,6 +170,7 @@
       adminforth.alert({ message: t('Failed to translate selected items. Please, try again.'), variant: 'danger' });
     }
     isLoading.value = false;
+    return started;
   }
 
   async function getListOfIds() {
@@ -178,11 +185,11 @@
       });
     } catch (e) {
       console.error('Failed to get records for filtered selector:', e);
-      return [];
     }
     if (!res?.ok || !res?.recordIds) {
       console.error('Failed to get records for filtered selector, response error:', res);
-      return [];
+      adminforth.alert({ message: res?.error || t('Failed to translate selected items. Please, try again.'), variant: 'danger' });
+      return null;
     }
     return res.recordIds;
   }
